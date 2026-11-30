@@ -367,7 +367,7 @@ export const getAllEventsController = async (req, res) => {
 
   try {
     const { limit, page, limitPlusOne, offset } = req.pagination;
-    const user_id = req.user.sub;
+    const user_id = req.user?.sub ?? null;
     const { institutionIds } = await getAllUserInstitutionRepository(user_id);
 
 

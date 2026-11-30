@@ -52,9 +52,9 @@ export const createEventRepository = async (eventData, options = {}) => {
 // ============================================================
 
 export const getAllEventsRepository = async (
-  params,
+  params = {},
   institutionIds = [],
-  user_id
+  user_id = null
 ) => {
   try {
     const {
@@ -62,141 +62,130 @@ export const getAllEventsRepository = async (
       offset = 0
     } = params;
 
+    // Ensure safe arrays even if null is explicitly passed
+    const safeInstitutionIds = Array.isArray(institutionIds) ? institutionIds : [];
+
     const orConditions = [
-      {
-        scope: "public"
-      }
+      { scope: "public" }
     ];
 
-    if (institutionIds.length > 0) {
-
+    if (safeInstitutionIds.length > 0) {
       orConditions.push({
         [Op.and]: [
-          {
-            scope: "institution"
-          },
+          { scope: "institution" },
           {
             '$event_institutions.institution_id$': {
-              [Op.in]: institutionIds
+              [Op.in]: safeInstitutionIds
             }
           }
         ]
       });
-
     }
 
     if (user_id) {
       orConditions.push({
         [Op.and]: [
-          {
-            scope: "private"
-          },
-          {
-            organizer_id: user_id
-          }
+          { scope: "private" },
+          { organizer_id: user_id }
         ]
       });
     }
-
 
     const whereCondition = {
       [Op.or]: orConditions
     };
 
-let orderArray = [
-  [attendeeCountLiteral(), "DESC"],
-  ["created_at", "DESC"]
-];
+    let orderArray = [
+      [attendeeCountLiteral(), "DESC"],
+      ["created_at", "DESC"]
+    ];
 
-if (institutionIds.length > 0) {
-  const institutionIdList = institutionIds
-    .map(id => Number(id))
-    .join(',');
+    if (safeInstitutionIds.length > 0) {
+      const institutionIdList = safeInstitutionIds
+        .map(id => Number(id))
+        .filter(id => !Number.isNaN(id)) // Prevents SQL injection / syntax errors
+        .join(',');
 
-  orderArray = [
-    [
-      literal(`
-        CASE 
-          WHEN "events"."scope" = 'institution'
-               AND "event_institutions"."institution_id" IN (${institutionIdList})
-          THEN 0
-          ELSE 1
-        END
-      `),
-      "ASC"
-    ],
-
-    [attendeeCountLiteral(), "DESC"],
-
-    ["created_at", "DESC"]
-  ];
-}
-
-const events = await Event.findAll({
-  where: whereCondition,
-
-  attributes: {
-    exclude: ["attendee_count"],
-
-    include: [
-      [
-        attendeeCountLiteral(),
-        "attendee_count"
-      ]
-    ]
-  },
-
-  include: [
-    {
-      model: EventInstitution,
-      as: "event_institutions",
-      attributes: ["institution_id"],
-      required: false,
-
-      where: institutionIds.length > 0
-        ? {
-            institution_id: {
-              [Op.in]: institutionIds
-            }
-          }
-        : undefined
+      if (institutionIdList) {
+        orderArray = [
+          [
+            literal(`
+              CASE 
+                WHEN "events"."scope" = 'institution'
+                     AND "event_institutions"."institution_id" IN (${institutionIdList})
+                THEN 0
+                ELSE 1
+              END
+            `),
+            "ASC"
+          ],
+          [attendeeCountLiteral(), "DESC"],
+          ["created_at", "DESC"]
+        ];
+      }
     }
-  ],
 
-  order: orderArray,
+    
+    const events = await Event.findAll({
+      logging: console.log,
+      where: whereCondition,
+      attributes: {
+        exclude: ["attendee_count"],
+        include: [
+          [attendeeCountLiteral(), "attendee_count"]
+        ]
+      },
+      include: [
+        {
+          model: EventInstitution,
+          as: "event_institutions",
+          attributes: ["institution_id"],
+          required: false,
+          where: safeInstitutionIds.length > 0
+            ? { institution_id: { [Op.in]: safeInstitutionIds } }
+            : undefined
+        }
+      ],
+      order: orderArray,
+      limit: limitPlusOne,
+      offset,
+      subQuery: false,
+      distinct: true
+    });
 
-  limit: limitPlusOne,
-  offset,
 
-  subQuery: false,
-  distinct: true
-});
-
-    const formattedEvents = events.map(event => {
+    return events.map(event => {
       const json = event.toJSON();
+      
+      let parsedGenre = [];
+      if (Array.isArray(json.event_genre)) {
+        parsedGenre = json.event_genre;
+      } else if (typeof json.event_genre === "string" && json.event_genre.trim()) {
+        try {
+          parsedGenre = JSON.parse(json.event_genre);
+        } catch {
+          parsedGenre = [];
+        }
+      }
+
       const result = {
         ...json,
-        attendee_count: Number(
-          json.attendee_count || 0
-        ),
-        event_genre: Array.isArray(json.event_genre)
-          ? json.event_genre
-          : JSON.parse(json.event_genre || "[]")
+        attendee_count: Number(json.attendee_count || 0),
+        event_genre: parsedGenre
       };
 
       delete result.event_institutions;
 
+      
+
       if (json.scope === "institution") {
-        result.institutions =
-          (json.event_institutions || []).map(inst =>
-            String(inst.institution_id)
-          );
+        result.institutions = (json.event_institutions || []).map(inst =>
+          String(inst.institution_id)
+        );
       }
 
       return result;
     });
-
-    return formattedEvents;
   } catch (error) {
     throw error;
   }
