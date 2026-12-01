@@ -15,21 +15,20 @@ const router = express.Router();
 
 import {verifyToken} from "../Middleware/jwt_token_verification.js";
 import { paginate } from '../Middleware/paginate.js';
-router.use(verifyToken);
 
-router.get("/search", searchEventController);
+router.get("/search", verifyToken, searchEventController);
 router.post("/" ,
   upload.fields([
     { name: 'event_card_image', maxCount: 1 },
     { name: 'event_poster_image', maxCount: 1 },
     { name: 'event_banner_image', maxCount: 1 }
-  ]), createEventController);
+  ]),verifyToken, createEventController);
 router.get("/", paginate, getAllEventsController);
-router.get("/:id", getEventByIdController);
-router.put("/:id", updateEventController);
-router.delete("/:id", deleteEventController);
-router.get("/organizer/:id", getEventbyOrganizerIdController);
-router.get("/tags/:tags", getEventByTagsController);
+router.get("/:id",verifyToken,  getEventByIdController);
+router.put("/:id",verifyToken, updateEventController);
+router.delete("/:id",verifyToken, deleteEventController);
+router.get("/organizer/:id",verifyToken, getEventbyOrganizerIdController);
+router.get("/tags/:tags",verifyToken, getEventByTagsController);
 
 
 export default router;
